@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Bonz's Pizza - Lanterna e Dutos</title>
+    <style>
+        :root { --green: #00ff41; --red: #ff0000; }
+        body { margin: 0; overflow: hidden; font-family: 'Courier New', monospace; background: #000; color: white; touch-action: none; }
+        
+        /* Tablet UI */
+        #tablet-interface { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; display: none; z-index: 500; border: 15px solid #1a1a1a; }
+        #static { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: url('https://media.giphy.com/media/oEI9uWUzn938w/giphy.gif'); opacity: 0.08; pointer-events: none; }
+        #map { position: absolute; bottom: 30px; right: 30px; width: 300px; background: rgba(0,0,0,0.8); border: 1px solid var(--green); display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 10px; }
+        .cam-btn { background: #000; border: 1px solid var(--green); color: var(--green); font-size: 0.6rem; cursor: pointer; text-align: center; padding: 5px; }
+        
+        /* HUD */
+        .game-btn { position: absolute; z-index: 100; padding: 15px; font-weight: bold; background: #000; color: #fff; border: 2px solid #fff; cursor: pointer; }
+        #flashlight-ui { position: fixed; bottom: 20px; right: 20px; color: yellow; font-size: 0.8rem; z-index: 5; }
+    </style>
+</head>
+<body>
+
+    <div id="flashlight-ui">LANTERNA ATIVA</div>
+
+    <div id="tablet-interface">
+        <div id="static"></div>
+        <div style="position:absolute; top:40px; left:40px; color:var(--green); font-size:1.5rem;" id="cam-name">CAM 01</div>
+        <div id="map"></div>
+        <button onclick="fecharTablet()" style="position:absolute; bottom:30px; left:30px; padding:10px; background:red; color:white; border:none;">FECHAR</button>
+    </div>
+
+    <button id="btn-porta" class="game-btn" style="bottom:5%; left:5%; border-color: red;" onclick="togglePorta()">PORTA</button>
+    <button id="btn-tablet" class="game-btn" style="bottom:5%; left:50%; transform:translateX(-50%); border-color: #0080ff;" onclick="abrirTablet()">TABLET</button>
+
+    <div id="menu" style="position:fixed; width:100%; height:100%; background:#000; display:flex; align-items:center; justify-content:center; z-index:1000;">
+        <button onclick="iniciar()" style="padding:20px; color:white; border:2px solid white; background:none; cursor:pointer;">INICIAR TURNO</button>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let scene, camera, renderer, audioCtx, portaMesh, spotLight, flashlightOn = true;
+        let noEscritorio = false, tabletAberto = false, portaAberta = true;
+        let yaw = 0, pitch = 0;
+
+        function playSfx(f, t, d, v=0.05) {
+            if(!audioCtx) return;
+            const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+            o.type = t; o.frequency.setValueAtTime(f, audioCtx.currentTime);
+            g.gain.setValueAtTime(v, audioCtx.currentTime);
+            o.connect(g); g.connect(audioCtx.destination);
+            o.start(); o.stop(audioCtx.currentTime + d);
+        }
+
+        function iniciar() {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            document.getElementById('menu').style.display = 'none';
+            gerarMapa();
+            init3D();
+        }
+
+        function gerarMapa() {
+            const map = document.getElementById('map');
+            for(let i=1; i<=27; i++) {
+                const b = document.createElement('div');
+                b.className = 'cam-btn'; b.innerText = i;
+                b.onclick = () => { playSfx(800, 'square', 0.05); document.getElementById('cam-name').innerText = "CAM " + i; };
+                map.appendChild(b);
+            }
+        }
+
+        function init3D() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            // Habilitar sombras para realismo
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            // Luz Ambiente (MUITO FRACA para forçar o uso da lanterna)
+            const ambient = new THREE.AmbientLight(0x404040, 0.15);
+            scene.add(ambient);
+
+            // --- A LANTERNA (SpotLight) ---
+            spotLight = new THREE.SpotLight(0xffffff, 1.5);
+            spotLight.position.set(0, 1.6, 0);
+            spotLight.angle = Math.PI / 6; // Foco fechado
+            spotLight.penumbra = 0.3; // Bordas suaves
+            spotLight.decay = 2;
+            spotLight.distance = 15;
+            scene.add(spotLight);
+            scene.add(spotLight.target); // A luz segue este alvo
+
+            // Sala (Material que reage à luz)
+            const roomMat = new THREE.MeshStandardMaterial({color: 0x111111, side: THREE.BackSide});
+            const room = new THREE.Mesh(new THREE.BoxGeometry(10, 8, 10), roomMat);
+            scene.add(room);
+
+            // Tubulação (No teto)
+            const ventFrame = new THREE.Mesh(new THREE.BoxGeometry(3, 0.2, 3), new THREE.MeshStandardMaterial({color: 0x222222}));
+            ventFrame.position.set(0, 3.9, -1);
+            scene.add(ventFrame);
+
+            const ventDark = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.1, 2.5), new THREE.MeshStandardMaterial({color: 0x000000}));
+            ventDark.position.set(0, 3.8, -1);
+            scene.add(ventDark);
+
+            // Mesa
+            const mesa = new THREE.Mesh(new THREE.BoxGeometry(6, 0.1, 3), new THREE.MeshStandardMaterial({color: 0x1a0f00}));
+            mesa.position.set(0, 0.8, -3.5); scene.add(mesa);
+
+            // Porta Frontal
+            portaMesh = new THREE.Mesh(new THREE.BoxGeometry(4.2, 5.5, 0.3), new THREE.MeshStandardMaterial({color: 0x333333}));
+            portaMesh.position.set(0, 3.5, -5.2); scene.add(portaMesh);
+
+            camera.position.set(0, 1.6, 0);
+            noEscritorio = true;
+
+            window.addEventListener('mousemove', e => {
+                if(noEscritorio && !tabletAberto) {
+                    yaw -= e.movementX * 0.003;
+                    pitch = Math.max(-1.0, Math.min(1.4, pitch - e.movementY * 0.003));
+                    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+                    
+                    // Atualizar alvo da lanterna
+                    const direction = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+                    spotLight.target.position.copy(camera.position).add(direction);
+                }
+            });
+
+            animate();
+        }
+
+        function abrirTablet() { 
+            tabletAberto = true; 
+            spotLight.intensity = 0; // Desliga a lanterna ao abrir o tablet
+            document.getElementById('tablet-interface').style.display = 'block'; 
+        }
+        function fecharTablet() { 
+            tabletAberto = false; 
+            spotLight.intensity = 1.5;
+            document.getElementById('tablet-interface').style.display = 'none'; 
+        }
+        
+        function togglePorta() {
+            portaAberta = !portaAberta;
+            playSfx(100, 'sawtooth', 0.4);
+            portaMesh.position.y = portaAberta ? 3.5 : -1.5;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            // Fazer a luz seguir a câmera perfeitamente
+            spotLight.position.copy(camera.position);
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
